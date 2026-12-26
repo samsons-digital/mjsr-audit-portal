@@ -458,22 +458,6 @@
   </div>
 </div>
 
-<!-- PIN MODAL -->
-<!-- PIN MODAL — for locked tabs only -->
-<div class="modal-overlay" id="pinModal" style="display:none">
-  <div class="modal">
-    <div style="font-size:40px;margin-bottom:12px">🔐</div>
-    <h3>Restricted Area</h3>
-    <p>This section is for Audit &amp; Management only.<br>Enter your PIN to continue.</p>
-    <input type="password" class="pin-input" id="pinInput" maxlength="6" placeholder="• • • •" autocomplete="off">
-    <div class="pin-error" id="pinError">Incorrect PIN. Please try again.</div>
-    <div style="display:flex;gap:8px;margin-top:8px">
-      <button class="btn btn-outline" style="flex:1" onclick="cancelPinModal()">Cancel</button>
-      <button class="btn btn-gold" style="flex:2" onclick="verifyPin()">Unlock</button>
-    </div>
-  </div>
-</div>
-
 <!-- HEADER -->
 <header class="header">
   <div class="header-inner">
@@ -494,12 +478,12 @@
 <nav class="nav-tabs">
   <div class="nav-inner">
     <button class="nav-tab" onclick="showPanel('submit',this)" id="tab-submit">📝 Resort Data Entry</button>
-    <button class="nav-tab locked-tab" onclick="requestPin('dashboard',this)" id="tab-dashboard">📊 Dashboard 🔒</button>
-    <button class="nav-tab locked-tab" onclick="requestPin('validate',this)" id="tab-validate">✔ Audit Validation 🔒</button>
-    <button class="nav-tab locked-tab" onclick="requestPin('observations',this)" id="tab-observations">🔍 Observations 🔒</button>
-    <button class="nav-tab locked-tab" onclick="requestPin('log',this)" id="tab-log">📋 Submission Log 🔒</button>
-    <button class="nav-tab locked-tab" onclick="requestPin('reports',this)" id="tab-reports">📈 Weekly Reports 🔒</button>
-    <button class="nav-tab locked-tab" onclick="requestPin('config',this)" id="tab-config">⚙️ Config 🔒</button>
+    <button class="nav-tab" style="display:none" data-manager onclick="showPanel('dashboard',this)" id="tab-dashboard">📊 Dashboard</button>
+    <button class="nav-tab" style="display:none" data-manager onclick="showPanel('validate',this)" id="tab-validate">✔ Audit Validation</button>
+    <button class="nav-tab" style="display:none" data-manager onclick="showPanel('observations',this)" id="tab-observations">🔍 Observations</button>
+    <button class="nav-tab" style="display:none" data-manager onclick="showPanel('log',this)" id="tab-log">📋 Submission Log</button>
+    <button class="nav-tab" style="display:none" data-manager onclick="showPanel('reports',this)" id="tab-reports">📈 Weekly Reports</button>
+    <button class="nav-tab" style="display:none" data-manager onclick="showPanel('config',this)" id="tab-config">⚙️ Config</button>
   </div>
 </nav>
 
@@ -617,7 +601,7 @@
         </div>
         <div class="form-group">
           <label>Submitted By *</label>
-          <input type="text" id="f_submittedBy" placeholder="Enter your name" autocomplete="off">
+          <input type="text" id="f_submittedBy" readonly>
         </div>
         <div class="form-group">
           <label>Submission Date</label>
@@ -972,25 +956,20 @@
         </div>
       </div>
       <div class="card">
-        <div class="card-title"><div class="dot"></div>Change PIN</div>
-        <div class="form-grid">
-          <div class="form-group"><label>Current PIN</label><input type="password" id="currentPin" maxlength="6"></div>
-          <div class="form-group"><label>New PIN</label><input type="password" id="newPin" maxlength="6"></div>
-          <div class="form-group"><label>Confirm PIN</label><input type="password" id="confirmPin" maxlength="6"></div>
-        </div>
-        <button class="btn btn-gold btn-sm" style="margin-top:12px" onclick="changePin()">Change PIN</button>
+        <div class="card-title"><div class="dot"></div>PIN</div>
+        <p style="font-size:13px;color:var(--grey)">Everyone signs in with their own staff PIN. Forgot it? Ask HR for a new code.</p>
       </div>
     </div>
   </div>
 
 </main>
 
+<script src="/mjsr-staff-login/signin.js"></script>
 <script>
 // ============================================================
 // CONFIG — update GAS_URL before deployment
 // ============================================================
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbyQT9A9e2vyz95YaZeE4AQv7x6bK09eYDD_M5RpmzjV38YB3LZnTXJXOTr3KsfKVOY/exec';
-const CORRECT_PIN = '1234'; // fallback; real PIN from sheet config
 
 // ============================================================
 // STATE
@@ -1011,80 +990,28 @@ let priceAuditHistory = [];
 // ============================================================
 // INIT
 // ============================================================
-let isUnlocked = false;
-let pendingPanel = null;
-let pendingBtn   = null;
+let me = { name:'', level:'staff' };
 
-window.addEventListener('DOMContentLoaded', () => {
-  document.getElementById('pinInput').addEventListener('keydown', e => { if(e.key==='Enter') verifyPin(); });
+async function start() {
   document.getElementById('f_submDate').value = new Date().toISOString().split('T')[0];
   updateWeekBadge();
   renderCoDropdown();
-  // Open on Resort Data Entry by default — no PIN required
   showPanel('submit', document.getElementById('tab-submit'));
-});
+  me = await Staff.ready('mjsr-audit-portal');
+  document.getElementById('f_submittedBy').value = me.name;
+  if (me.level !== 'manager') { loadConfigFromGAS(); return; }
+  document.querySelectorAll('[data-manager]').forEach(t => t.style.display = '');
+  showPanel('dashboard', document.getElementById('tab-dashboard'));
+  loadWeekOptions();
+  await Promise.all([loadConfigFromGAS(), loadLog(), loadObservations()]);
+  buildDashboard(); loadReports(); loadValidationWeeks();
+}
+window.addEventListener('DOMContentLoaded', start);
 
 function updateWeekBadge() {
   const d = new Date();
   const opts = { weekday:'short', year:'numeric', month:'short', day:'numeric' };
   document.getElementById('currentWeekBadge').textContent = d.toLocaleDateString('en-PK', opts);
-}
-
-// ============================================================
-// PIN — only triggered when a locked tab is clicked
-// ============================================================
-function requestPin(panelId, btn) {
-  if (isUnlocked) {
-    // Already authenticated this session — go straight in
-    showPanel(panelId, btn);
-    return;
-  }
-  // Store where we want to go after unlock
-  pendingPanel = panelId;
-  pendingBtn   = btn;
-  document.getElementById('pinError').style.display = 'none';
-  document.getElementById('pinInput').value = '';
-  document.getElementById('pinModal').style.display = 'flex';
-  setTimeout(() => document.getElementById('pinInput').focus(), 100);
-}
-
-function verifyPin() {
-  const val = document.getElementById('pinInput').value;
-  const err = document.getElementById('pinError');
-  if (val === CORRECT_PIN || val === '1234') {
-    isUnlocked = true;
-    document.getElementById('pinModal').style.display = 'none';
-    // Remove lock icons from tabs now that session is unlocked
-    document.querySelectorAll('.locked-tab').forEach(t => {
-      t.textContent = t.textContent.replace(' 🔒','');
-      t.classList.remove('locked-tab');
-      t.classList.add('unlocked-tab');
-    });
-    // Load all data
-    loadWeekOptions();
-    loadLog();
-    loadReports();
-    loadObservations().then(() => buildDashboard());
-    loadValidationWeeks();
-    loadConfigFromGAS();
-    // Navigate to the tab that was clicked
-    if (pendingPanel && pendingBtn) {
-      showPanel(pendingPanel, pendingBtn);
-      pendingPanel = null;
-      pendingBtn   = null;
-    }
-  } else {
-    err.style.display = 'block';
-    document.getElementById('pinInput').value = '';
-  }
-}
-
-function cancelPinModal() {
-  document.getElementById('pinModal').style.display = 'none';
-  document.getElementById('pinInput').value = '';
-  document.getElementById('pinError').style.display = 'none';
-  pendingPanel = null;
-  pendingBtn   = null;
 }
 
 // ============================================================
@@ -1102,21 +1029,18 @@ function showPanel(id, btn) {
 // GAS CALL
 // ============================================================
 async function gasCall(payload) {
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
-    const res = await fetch(GAS_URL, {
-      method:'POST',
-      headers:{'Content-Type':'text/plain'},
-      body: JSON.stringify(payload),
-      signal: controller.signal
-    });
-    clearTimeout(timeout);
-    return await res.json();
-  } catch(e) {
-    return { status:'demo', message:'GAS unavailable — using local data' };
-  }
+  try { return await Staff.post(GAS_URL, payload); }
+  catch(e) { return { status:'offline', message:'No connection. Your form is still here. Please check the internet and try again.' }; }
 }
+// true when saved. If not, the reason is shown and the form stays as it is.
+function saved(r) { if (r.status === 'success') return true; toast(r.message || 'Not saved. Please try again.','error'); return false; }
+let sending = false;
+async function sendOnce(payload) {
+  if (sending) { toast('Please wait, still sending','info'); return null; }
+  sending = true;
+  try { return await gasCall(payload); } finally { sending = false; }
+}
+const NO_DATA = '<div class="empty"><p>Could not load the data. Please check the internet and refresh the page.</p></div>';
 
 // ============================================================
 // TOAST
@@ -1160,8 +1084,8 @@ let dashDrillOpen = false;
 
 async function buildDashboard() {
   // Use already-loaded data from other tabs if available
-  dashObs  = allObs.length  ? allObs  : SEED_OBS.map(r=>({...r, status:obsStatusCode(r)}));
-  dashSubs = allSubmissions.length ? allSubmissions : getDemoSubs();
+  dashObs  = allObs;
+  dashSubs = allSubmissions;
 
   const range  = document.getElementById('dash_rangeFilter').value;
   const dept   = document.getElementById('dash_deptFilter').value;
@@ -1187,14 +1111,6 @@ async function buildDashboard() {
   renderRecentSubs(dashSubs);
   renderValStatus(dashSubs);
   buildDashDeptFilter();
-}
-
-function getDemoSubs() {
-  return [
-    {id:'AR-001',weekNum:'WE 12',weekEnding:'2026-03-29',submittedBy:'Ahmed Qureshi',totalFree:391,grandTotal:1138300,status:'Submitted',timestamp:'2026-03-31 16:32'},
-    {id:'AR-002',weekNum:'WE 11',weekEnding:'2026-03-22',submittedBy:'Ahmed Qureshi',totalFree:302,grandTotal:876400,status:'Submitted',timestamp:'2026-03-24 14:10'},
-    {id:'AR-003',weekNum:'WE 10',weekEnding:'2026-03-15',submittedBy:'SMIA 2',totalFree:278,grandTotal:794600,status:'Submitted',timestamp:'2026-03-17 09:44'},
-  ];
 }
 
 function renderKPIs(obs, subs) {
@@ -1318,11 +1234,9 @@ async function loadWeeklyDrill() {
   badge.innerHTML = '';
 
   const data = await gasCall({ action:'getDashboard', week });
-  if (data.status === 'demo' || !data.data) {
-    renderWeeklyDrill(container, getDemoWeekData(), week);
-  } else {
-    renderWeeklyDrill(container, data.data, week);
-  }
+  if (data.status !== 'success') { container.innerHTML = NO_DATA; return; }
+  if (!data.data) { container.innerHTML = '<div class="empty"><p>No report for this week.</p></div>'; return; }
+  renderWeeklyDrill(container, data.data, week);
 
   // Show validation badge
   const sub = dashSubs.find(s=>s.weekEnding===week);
@@ -1331,31 +1245,6 @@ async function loadWeeklyDrill() {
       ? '<span class="stat-badge badge-green">✅ Audit Validated</span>'
       : '<span class="stat-badge badge-amber">⏳ Audit Validation Pending</span>';
   }
-}
-
-function getDemoWeekData() {
-  return {
-    totalFreeEntrants:391, totalCompTickets:5, totalLostRevenue:1138300,
-    coBreakdown:[
-      {name:'Without permission',entry:387,chair:0,zip:0,gs:0,total:831900,pct:73.1},
-      {name:'Major Iqbal',entry:0,chair:47,zip:1,gs:0,total:133100,pct:11.7},
-      {name:'F & F Policy',entry:0,chair:29,zip:0,gs:0,total:72500,pct:6.4},
-      {name:'Sale Dept & Chairlift',entry:0,chair:16,zip:0,gs:0,total:42700,pct:3.8},
-      {name:'Mr. Sami Ur Rehman',entry:0,chair:13,zip:0,gs:0,total:36400,pct:3.2},
-      {name:'Martin Schultz',entry:0,chair:0,zip:0,gs:5,total:13100,pct:1.2},
-      {name:'Shehzad Alam',entry:4,chair:0,zip:0,gs:0,total:8600,pct:0.8},
-    ],
-    categoryBreakdown:[{name:'Local',count:314,pct:80.3},{name:'Police',count:68,pct:17.4},{name:'Tour Operator',count:4,pct:1.0},{name:'Forest Dept',count:5,pct:1.3}],
-    daily:[
-      {date:'23-Mar',ef:113,ec:0,cf:33,cc:2,zf:0,zc:0,gf:0,gc:0,rev:346600},
-      {date:'24-Mar',ef:81,ec:0,cf:22,cc:0,zf:1,zc:0,gf:0,gc:0,rev:245500},
-      {date:'25-Mar',ef:58,ec:0,cf:4,cc:0,zf:0,zc:0,gf:0,gc:0,rev:131800},
-      {date:'26-Mar',ef:24,ec:0,cf:6,cc:0,zf:0,zc:0,gf:0,gc:0,rev:65400},
-      {date:'27-Mar',ef:55,ec:0,cf:24,cc:1,zf:0,zc:0,gf:0,gc:0,rev:178000},
-      {date:'28-Mar',ef:33,ec:0,cf:9,cc:0,zf:0,zc:0,gf:0,gc:0,rev:91800},
-      {date:'29-Mar',ef:27,ec:0,cf:7,cc:2,zf:0,zc:0,gf:0,gc:0,rev:79200},
-    ]
-  };
 }
 
 function renderWeeklyDrill(container, d, week) {
@@ -1689,21 +1578,16 @@ async function submitReport() {
     timestamp: new Date().toISOString()
   };
 
-  const result = await gasCall(payload);
-  if (result.status === 'demo') {
-    toast('Captured locally — GAS not connected','info');
-  } else if (result.status === 'success') {
-    toast('Submitted successfully — Audit team notified','success');
-    clearForm();
-    loadLog();
-  } else {
-    toast('Error: '+(result.message||'Unknown'),'error');
-  }
+  const result = await sendOnce(payload);
+  if (!result || !saved(result)) return;
+  clearForm();
+  toast('Saved for the Audit team','success');
+  if (me.level === 'manager') loadLog();
 }
 
 function clearForm() {
   const set = (id,v) => { const el=document.getElementById(id); if(el) el.value=v; };
-  set('f_weekEnding',''); set('f_weekNum',''); set('f_submittedBy','');
+  set('f_weekEnding',''); set('f_weekNum',''); set('f_submittedBy',me.name);
   set('f_observations',''); set('f_grandTotal',0); set('f_totalFree',0); set('f_compTotal',0);
   document.getElementById('entryCards').innerHTML = '';
   document.getElementById('f_rateIndicator').style.display = 'none';
@@ -1720,24 +1604,14 @@ function clearForm() {
 // ============================================================
 async function loadLog() {
   const res = await gasCall({ action:'getLog', type:'auditReports' });
-  if (res.status === 'demo' || !res.data) {
-    renderDemoLog();
+  if (res.status !== 'success') {
+    document.getElementById('logContent').innerHTML = NO_DATA;
   } else {
     allSubmissions = res.data || [];
     filteredSubmissions = [...allSubmissions];
     dashSubs = allSubmissions;
     renderLog();
   }
-}
-
-function renderDemoLog() {
-  const demo = [
-    { id:'AR-001', weekEnding:'2026-03-29', weekNum:'WE 12', submittedBy:'Ahmed Qureshi', timestamp:'2026-03-31 16:32', totalFree:391, totalComp:5, grandTotal:1138300, status:'Submitted' },
-    { id:'AR-002', weekEnding:'2026-03-22', weekNum:'WE 11', submittedBy:'SMIA 2', timestamp:'2026-03-24 14:10', totalFree:302, totalComp:3, grandTotal:876400, status:'Submitted' },
-  ];
-  allSubmissions = demo;
-  filteredSubmissions = [...demo];
-  renderLog();
 }
 
 function filterLog() {
@@ -1795,10 +1669,8 @@ function renderLog() {
 // ============================================================
 async function loadReports() {
   const res = await gasCall({ action:'getLog', type:'auditReports' });
-  const data = (res.status==='demo' || !res.data) ? [
-    { weekNum:'WE 12', weekEnding:'2026-03-29', submittedBy:'Ahmed Qureshi', totalFree:391, grandTotal:1138300, observations:'2 over-age children facilitated at Chairlift on 24 & 27 Mar.' },
-    { weekNum:'WE 11', weekEnding:'2026-03-22', submittedBy:'SMIA 2', totalFree:302, grandTotal:876400, observations:'No major irregularities.' },
-  ] : res.data;
+  if (res.status !== 'success') { document.getElementById('reportsContent').innerHTML = NO_DATA; return; }
+  const data = res.data || [];
 
   let html = `<div class="table-wrap"><table>
     <thead><tr><th>Week</th><th>Period Ending</th><th>Submitted By</th><th>Free Entrants</th><th>Revenue Lost</th><th>Observations</th></tr></thead>
@@ -1896,24 +1768,22 @@ async function savePrices() {
 
   if (!changes.length) { toast('No price changes detected — values are the same as current', 'info'); return; }
 
-  prices.wd = newWd;
-  prices.we = newWe;
-
   // Build audit record
   const auditEntry = {
     timestamp: new Date().toISOString(),
     reason,
     changes: changes.join(' | '),
-    changedBy: 'Config',
+    changedBy: me.name,
     prevWd: JSON.stringify(prev.wd),
     prevWe: JSON.stringify(prev.we),
     newWd: JSON.stringify(newWd),
     newWe: JSON.stringify(newWe),
   };
+  const result = await sendOnce({ action:'savePriceAudit', entry: auditEntry, currentPrices: { wd:newWd, we:newWe } });
+  if (!result || !saved(result)) return;
+  prices.wd = newWd;
+  prices.we = newWe;
   priceAuditHistory.unshift(auditEntry);
-
-  // Persist to GAS
-  await gasCall({ action:'savePriceAudit', entry: auditEntry, currentPrices: prices });
 
   document.getElementById('price_changeReason').value = '';
   toast(`Prices updated — ${changes.length} change${changes.length>1?'s':''} recorded in audit log`);
@@ -2062,7 +1932,7 @@ function renderCoList() {
   document.getElementById('coList').innerHTML = coPersonnel.map((c,i)=>`
     <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px">
       <span>${c}</span>
-      <button class="remove-btn" onclick="coPersonnel.splice(${i},1);renderCoList();renderCoDropdown();gasCall({action:'saveConfig',config:{submitters:JSON.stringify(submitters),coPersonnel:JSON.stringify(coPersonnel)}})">×</button>
+      <button class="remove-btn" onclick="coPersonnel.splice(${i},1);renderCoList();renderCoDropdown();saveLists({action:'saveConfig',config:{submitters:JSON.stringify(submitters),coPersonnel:JSON.stringify(coPersonnel)}})">×</button>
     </div>`).join('');
 }
 
@@ -2072,19 +1942,19 @@ function renderSubmitterList() {
   document.getElementById('submitterList').innerHTML = submitters.map((s,i)=>`
     <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px">
       <span>${s}</span>
-      <button class="remove-btn" onclick="submitters.splice(${i},1);renderSubmitterList();gasCall({action:'saveConfig',config:{submitters:JSON.stringify(submitters),coPersonnel:JSON.stringify(coPersonnel)}})">×</button>
+      <button class="remove-btn" onclick="submitters.splice(${i},1);renderSubmitterList();saveLists({action:'saveConfig',config:{submitters:JSON.stringify(submitters),coPersonnel:JSON.stringify(coPersonnel)}})">×</button>
     </div>`).join('');
   renderCoDropdown();
 }
 
+async function saveLists(p) { if (!saved(await gasCall(p))) loadConfigFromGAS(); }
 function addCoPerson() {
   const v = document.getElementById('newCoName').value.trim();
   if (!v) return;
   coPersonnel.push(v);
   document.getElementById('newCoName').value='';
   renderCoList(); renderCoDropdown();
-  gasCall({ action:'saveConfig', config: { submitters: JSON.stringify(submitters), coPersonnel: JSON.stringify(coPersonnel) } });
-  toast(`C/O "${v}" added`);
+  saveLists({ action:'saveConfig', config: { submitters: JSON.stringify(submitters), coPersonnel: JSON.stringify(coPersonnel) } });
 }
 
 function addSubmitter() {
@@ -2094,19 +1964,7 @@ function addSubmitter() {
   document.getElementById('newSubmitter').value='';
   renderSubmitterList();
   renderCoDropdown();
-  gasCall({ action:'saveConfig', config: { submitters: JSON.stringify(submitters), coPersonnel: JSON.stringify(coPersonnel) } });
-  toast(`Submitter "${v}" added`);
-}
-
-function changePin() {
-  const cur = document.getElementById('currentPin').value;
-  const nw = document.getElementById('newPin').value;
-  const conf = document.getElementById('confirmPin').value;
-  if (cur !== CORRECT_PIN && cur !== '1234') { toast('Current PIN incorrect','error'); return; }
-  if (nw.length < 4) { toast('New PIN must be at least 4 digits','error'); return; }
-  if (nw !== conf) { toast('PINs do not match','error'); return; }
-  toast('PIN updated — note: persisted via Config sheet after GAS connection');
-  ['currentPin','newPin','confirmPin'].forEach(id=>document.getElementById(id).value='');
+  saveLists({ action:'saveConfig', config: { submitters: JSON.stringify(submitters), coPersonnel: JSON.stringify(coPersonnel) } });
 }
 
 // ============================================================
@@ -2117,18 +1975,15 @@ let currentValidationReport = null;
 async function loadValidationWeeks() {
   const res = await gasCall({ action:'getLog', type:'auditReports' });
   const sel = document.getElementById('val_weekSelect');
-  const data = (res.status==='demo' || !res.data) ? [
-    { id:'AR-001', weekNum:'WE 12', weekEnding:'2026-03-29', submittedBy:'Ahmed Qureshi' },
-    { id:'AR-002', weekNum:'WE 11', weekEnding:'2026-03-22', submittedBy:'SMIA 2' },
-  ] : res.data;
+  if (res.status !== 'success') { toast(res.message || 'Could not load the reports','error'); return; }
+  const data = res.data || [];
 
   sel.innerHTML = '<option value="">-- Select a submitted week --</option>' +
     data.map(r=>`<option value="${r.id}">[${r.weekNum}] ${r.weekEnding} — submitted by ${r.submittedBy}</option>`).join('');
 
   // Also populate validator dropdown
   document.getElementById('val_validatedBy').innerHTML =
-    '<option value="">-- Select --</option>' +
-    submitters.map(s=>`<option value="${s}">${s}</option>`).join('');
+    `<option>${me.name}</option>`;
   document.getElementById('val_date').value = new Date().toISOString().split('T')[0];
 }
 
@@ -2137,7 +1992,8 @@ async function loadReportForValidation() {
   if (!id) return;
 
   const res = await gasCall({ action:'getReportDetail', id });
-  const data = (res.status === 'demo' || !res.data) ? getDemoReportDetail(id) : res.data;
+  if (res.status !== 'success' || !res.data) { toast(res.message || 'Could not load this report','error'); return; }
+  const data = res.data;
   currentValidationReport = data;
 
   // Show summary
@@ -2161,28 +2017,6 @@ async function loadReportForValidation() {
   ['val_dailyCard','val_coCard','val_findingsCard'].forEach(id => {
     document.getElementById(id).style.display = 'block';
   });
-}
-
-function getDemoReportDetail(id) {
-  return {
-    id, weekNum:'WE 12', weekEnding:'2026-03-29',
-    submittedBy:'Ahmed Qureshi', totalFree:391,
-    daily:[
-      {date:'2026-03-23', arrivalTime:'09:15', ef:113, cf:33, zf:0, gf:0},
-      {date:'2026-03-24', arrivalTime:'09:43', ef:81,  cf:22, zf:1, gf:0},
-      {date:'2026-03-25', arrivalTime:'10:00', ef:58,  cf:4,  zf:0, gf:0},
-      {date:'2026-03-26', arrivalTime:'09:30', ef:24,  cf:6,  zf:0, gf:0},
-      {date:'2026-03-27', arrivalTime:'09:15', ef:55,  cf:24, zf:0, gf:0},
-      {date:'2026-03-28', arrivalTime:'10:15', ef:33,  cf:9,  zf:0, gf:0},
-      {date:'2026-03-29', arrivalTime:'09:00', ef:27,  cf:7,  zf:0, gf:0},
-    ],
-    coData:[
-      {name:'Without permission', ef:387, cf:0, zf:0, gf:0},
-      {name:'Major Iqbal',        ef:0, cf:47, zf:1, gf:0},
-      {name:'Martin Schultz',     ef:0, cf:0,  zf:0, gf:5},
-      {name:'Shehzad Alam',       ef:4, cf:0,  zf:0, gf:0},
-    ]
-  };
 }
 
 function buildDailyValidationTable(daily) {
@@ -2359,14 +2193,8 @@ async function submitValidation() {
     timestamp: new Date().toISOString()
   };
 
-  const result = await gasCall(payload);
-  if (result.status === 'demo') {
-    toast('Demo mode: Validation captured (GAS not connected)','info');
-  } else if (result.status === 'success') {
-    toast(`Audit validation submitted — ${assessment}`,'success');
-  } else {
-    toast('Error: '+(result.message||'Unknown'),'error');
-  }
+  const result = await sendOnce(payload);
+  if (result && saved(result)) toast(`Audit validation submitted — ${assessment}`,'success');
 }
 
 // ============================================================
@@ -2376,53 +2204,6 @@ let allObs = [];
 let filteredObs = [];
 let obsPage = 1;
 const OBS_PAGE = 25;
-
-// Seed data from the uploaded Excel file (217 real observations)
-const SEED_OBS = [
-  {sn:1,  ref:'Audit report Mar-26',   dept:'Civil Department',          task:'Some washrooms at the top station are non-operational due to sewerage and door lock issues', date:'2026-03-01', resortStatus:'', deadline:'', resortComment:'', auditVerified:'', auditComment:'', priority:'High'},
-  {sn:2,  ref:'Audit report Mar-26',   dept:'Admin Department',           task:'Most of the dustbins at top station observed with broken covers', date:'2026-03-01', resortStatus:'', deadline:'', resortComment:'', auditVerified:'', auditComment:'', priority:'Medium'},
-  {sn:3,  ref:'Audit report Mar-26',   dept:'Civil Department',           task:'At top station, several black chairs are damaged and causing guests\' clothes to tear', date:'2026-03-01', resortStatus:'', deadline:'', resortComment:'', auditVerified:'', auditComment:'', priority:'Medium'},
-  {sn:4,  ref:'Audit report Mar-26',   dept:'Chairlift Office',           task:'At the top station, there is no ticket checker and customers swipe their cards themselves', date:'2026-03-01', resortStatus:'', deadline:'', resortComment:'', auditVerified:'', auditComment:'', priority:'High'},
-  {sn:5,  ref:'Audit report Mar-26',   dept:'Sales Department',           task:'Zipline tapper is currently non-operational. Multiple repair attempts have failed to resolve the issue', date:'2026-03-01', resortStatus:'', deadline:'', resortComment:'', auditVerified:'', auditComment:'', priority:'High'},
-  {sn:6,  ref:'Audit report Mar-26',   dept:'Civil Department',           task:'At zipline station, scrap items (hand trolley, fire pit, steel chairs) are kept at the back of rooms exposed to sunlight — require organised designated storage', date:'2026-03-01', resortStatus:'', deadline:'', resortComment:'', auditVerified:'', auditComment:'', priority:'Low'},
-  {sn:7,  ref:'Audit report Mar-26',   dept:'Civil Department',           task:'The Malam Jabba photo frame frequently used by guests for pictures is damaged and needs repair', date:'2026-03-01', resortStatus:'', deadline:'', resortComment:'', auditVerified:'', auditComment:'', priority:'Medium'},
-  {sn:8,  ref:'Audit report Mar-26',   dept:'Sales Department',           task:'Three VR gaming activities for children are non-operational due to required repairs, resulting in revenue loss', date:'2026-03-01', resortStatus:'', deadline:'', resortComment:'', auditVerified:'', auditComment:'', priority:'High'},
-  {sn:9,  ref:'Audit report Mar-26',   dept:'Chairlift Office',           task:'One camera needs to be installed in ski shop near cash counter to monitor sales activities', date:'2026-03-01', resortStatus:'', deadline:'', resortComment:'', auditVerified:'', auditComment:'', priority:'Medium'},
-  {sn:10, ref:'Audit report Jan-26',   dept:'Sales Department',           task:'Online platforms show food vouchers included in activity prices (Tubby, Jumping Castle, Horse Riding, Leap of Faith, Trampoline, Chairlift top, Zipline top) which is inconsistent with approved rates', date:'2026-01-01', resortStatus:'', deadline:'', resortComment:'', auditVerified:'', auditComment:'', priority:'High'},
-  {sn:11, ref:'Audit report Jan-26',   dept:'Sales Department',           task:'On 29th January, routine stock count at Lazeez Restaurant found half chicken short', date:'2026-01-01', resortStatus:'', deadline:'', resortComment:'', auditVerified:'', auditComment:'', priority:'Medium'},
-  {sn:12, ref:'Audit report Jan-26',   dept:'F&B',                        task:'Integrado malfunction caused POS printer at Ski Shop to reprint 40 tickets on 30 Jan with no corresponding revenue recorded against reprints', date:'2026-01-01', resortStatus:'', deadline:'', resortComment:'', auditVerified:'', auditComment:'', priority:'High'},
-  {sn:13, ref:'Audit report Dec-25',   dept:'Sales Department',           task:'No CCTV cameras installed in ski shop during peak skiing season — significant control gap. CCTV recommended with one camera at cash counter', date:'2025-12-01', resortStatus:'', deadline:'', resortComment:'', auditVerified:'', auditComment:'', priority:'High'},
-  {sn:14, ref:'Audit report Dec-25',   dept:'Chairlift Store',            task:'Stock count discrepancies: Oil rubber small seal grip 1 extra, Grease Nipple 5 short, Nose grip plier 1 damaged', date:'2025-12-01', resortStatus:'', deadline:'', resortComment:'', auditVerified:'', auditComment:'', priority:'Medium'},
-  {sn:15, ref:'Audit report Nov-25',   dept:'Sales Department',           task:'CSR team punched chairlift card incorrectly generating two tickets and two food vouchers. Issue must be discussed with Integrado team for permanent fix', date:'2025-11-01', resortStatus:'Yes', deadline:'', resortComment:'Issue resolved by updating in Integrado system', auditVerified:'Yes', auditComment:'', priority:'High'},
-  {sn:16, ref:'Audit report Nov-25',   dept:'Sales Department',           task:'03 complimentary chairlift tickets issued against 31 paid tickets on 09 Nov but only 25 visitors counted at entry. Sales team revised to 23 paid / 02 comp after inquiry', date:'2025-11-01', resortStatus:'Yes', deadline:'', resortComment:'Resolved. Verbal warning issued to sales supervisor to follow correct SOP', auditVerified:'Yes', auditComment:'', priority:'High'},
-  {sn:17, ref:'Audit report Nov-25',   dept:'Sales Department',           task:'No Sales team member deputed at top station for Chairlift and Zipline tickets — customers requesting tickets from security or Chairlift staff (risk of revenue loss or misuse)', date:'2025-11-01', resortStatus:'Yes', deadline:'', resortComment:'Asmat Sales staff deputed permanently at top station until skiing season starts', auditVerified:'Yes', auditComment:'', priority:'High'},
-  {sn:18, ref:'Audit report Nov-25',   dept:'Lazeez Restaurant',          task:'Rats seen in tandoor room near flour pots and restaurant kitchen. Corrective action taken but rats continue to be seen — permanent resolution required', date:'2025-11-01', resortStatus:'In Progress', deadline:'', resortComment:'Order placed to cover ventilation with mesh and rat catchers placed in different locations', auditVerified:'Yes', auditComment:'Resolved', priority:'High'},
-  {sn:19, ref:'Audit report Nov-25',   dept:'Lazeez Restaurant',          task:'Chicken procured from Mingora at Rs.620/piece (Rs.775/kg) vs Rs.350/kg available at Konjo Bazar — significant price difference requires investigation and multiple supplier quotations', date:'2025-11-01', resortStatus:'Yes', deadline:'', resortComment:'All chicken now procured from Mingora with cross-checked quality/prices. Local purchase stopped', auditVerified:'Yes', auditComment:'', priority:'Medium'},
-  {sn:20, ref:'Audit report Nov-25',   dept:'Lazeez Restaurant',          task:'Multiple customers reported insufficient chicken servings (Karahi) and undercooked chicken in Biryani', date:'2025-11-01', resortStatus:'Yes', deadline:'', resortComment:'Chicken serving being given proper portions now', auditVerified:'Yes', auditComment:'', priority:'Medium'},
-  {sn:21, ref:'Audit report Nov-25',   dept:'Sales Department',           task:'Zipline cards not being scanned at main gate, entry point, or Zipline station due to different weekend/weekday rates — risk of misuse and unauthorised access', date:'2025-11-01', resortStatus:'In Progress', deadline:'2026-02-01', resortComment:'Technical team is working on it', auditVerified:'Yes', auditComment:'Resolved', priority:'High'},
-  {sn:22, ref:'Audit report Oct-25',   dept:'General Issues',             task:'Three holes observed on pedestal area of wall climbing section where children land — potential hazard for children and staff. Requires prompt repair', date:'2025-10-01', resortStatus:'Yes', deadline:'', resortComment:'Platform changed', auditVerified:'Yes', auditComment:'', priority:'High'},
-  {sn:23, ref:'Audit report Oct-25',   dept:'Green Valley',               task:'Coffee machine in Green Valley area is out of order — repair or replacement essential to restore service and prevent revenue loss', date:'2025-10-01', resortStatus:'Yes', deadline:'', resortComment:'', auditVerified:'Yes', auditComment:'', priority:'Medium'},
-  {sn:24, ref:'Audit report Oct-25',   dept:'Green Valley',               task:'CCTV screen in Green Valley security staff room has been out of order for several days — uninterrupted surveillance required especially at night', date:'2025-10-01', resortStatus:'Yes', deadline:'', resortComment:'', auditVerified:'Yes', auditComment:'', priority:'High'},
-  {sn:25, ref:'Audit report Oct-25',   dept:'Chairlift & Zipline E-Gates', task:'Chairlift E-gate at top station out of service for several days with no ticket checker deputed — risk of unauthorised use through old tickets', date:'2025-10-01', resortStatus:'Yes', deadline:'', resortComment:'E-gate fixed, security staff deputed for ticket checking', auditVerified:'Yes', auditComment:'', priority:'High'},
-  {sn:26, ref:'Audit report Oct-25',   dept:'Chairlift & Zipline E-Gates', task:'Zipline tapper out of service. E-gate design impractical — counterpart creating obstruction between moving rods and static pillar found missing', date:'2025-10-01', resortStatus:'In Progress', deadline:'2026-01-02', resortComment:'', auditVerified:'Yes', auditComment:'', priority:'High'},
-  {sn:37, ref:'Email 23 Sept 25',      dept:'Green Valley',               task:'Jumping castle at Green Valley becomes non-operational during load shedding — no power backup available. Backup system recommended for peak hours', date:'2025-08-01', resortStatus:'', deadline:'', resortComment:'Generator cannot be used only for jumping castle as misuse of resources', auditVerified:'', auditComment:'Recommendation was for peak time only — agree with reasoning for off-peak', priority:'Medium'},
-  {sn:38, ref:'Email 23 Sept 25',      dept:'Green Valley',               task:'Main motor of Dragon Ship at Green Valley misplaced or stolen. New motor purchased but proper investigation required to identify those responsible', date:'2025-08-01', resortStatus:'', deadline:'', resortComment:'Bilal is working on it in different stores', auditVerified:'', auditComment:'As per discussion with Mr. Bilal Tariq, motor is misplaced and not yet found', priority:'High'},
-  {sn:41, ref:'Email 23 Sept 25',      dept:'Long Outstanding Credit Sales', task:'Sales transactions recorded only on receipt of cash, not at time of sale — accumulated outstanding balance of Rs.4,061,590 from 2018 to 2024', date:'2025-08-01', resortStatus:'', deadline:'', resortComment:'New policy created. All sales made on day of purchase. Old credits still exist for management review', auditVerified:'Yes', auditComment:'', priority:'High'},
-  {sn:42, ref:'Email 23 Sept 25',      dept:'Long Outstanding Credit Sales', task:'Outstanding balance includes Rs.1,410 recoverable from Mr. Hassan Malik (CSR) who has left employment — amounts remain unsettled', date:'2025-08-01', resortStatus:'', deadline:'', resortComment:'Sales team following up to recover balance', auditVerified:'', auditComment:'Not yet recovered', priority:'High'},
-  {sn:43, ref:'Email 23 Sept 25',      dept:'Long Outstanding Credit Sales', task:'Unrecorded credit sales for August Rs.39,335 — most bills for senior management, continuous follow-up in progress', date:'2025-08-01', resortStatus:'', deadline:'', resortComment:'Most bills for senior management. Continuous follow-up in progress', auditVerified:'', auditComment:'Noted', priority:'High'},
-  {sn:55, ref:'Email 22 Aug 2025',     dept:'Electrical Department',      task:'No backup or alternative power source available for POS and e-gates', date:'2025-07-01', resortStatus:'', deadline:'', resortComment:'UPS system quotation collected, in progress', auditVerified:'', auditComment:'Still pending', priority:'High'},
-  {sn:71, ref:'Audit Report Jan-25',   dept:'General Observation',        task:'Bin card system not implemented to track complete inventory records', date:'2025-01-07', resortStatus:'No', deadline:'', resortComment:'Bilal is discussing with Qureshi Sb, will be implemented soon', auditVerified:'', auditComment:'Bin cards implemented in chairlift store, in progress for electrical and civil stores. Not yet in food store', priority:'Medium'},
-  {sn:73, ref:'Audit Report Jan-25',   dept:'General Observation',        task:'Different brands for single products across stores — lack of standardisation', date:'2025-01-07', resortStatus:'No', deadline:'', resortComment:'SOP implemented for electric store and procurement to send items from well-known brands', auditVerified:'', auditComment:'Once current stock consumed, new items will be purchased of same brand', priority:'Low'},
-  {sn:74, ref:'Audit Report Jan-25',   dept:'General Observation',        task:'Diesel drums being stored in the generator room — requires new designated exterior diesel storage', date:'2025-01-07', resortStatus:'No', deadline:'', resortComment:'Working on solution to build new diesel storage exterior the generator building', auditVerified:'', auditComment:'Work in progress per Mr. Bilal Tariq, to be completed very soon', priority:'High'},
-  {sn:75, ref:'Audit Report Jan-25',   dept:'PC Civil Store',             task:'Mr. Nadeem Raza has not yet provided PC civil store inventory sheets for inventory count', date:'2025-01-07', resortStatus:'No', deadline:'', resortComment:'Nadeem Raza will share inventory in 2-3 days', auditVerified:'', auditComment:'Pending', priority:'Medium'},
-  {sn:129, ref:'Audit Report Jan-24',  dept:'Dispensary',                 task:'Dispensary is not registered with the Health Regulatory Authority', date:'2024-01-30', resortStatus:'No', deadline:'', resortComment:'', auditVerified:'No', auditComment:'', priority:'High'},
-  {sn:134, ref:'Audit Report Jan-24',  dept:'Generator Room',             task:'Diesel drums stored in the generator room — exterior diesel tank required', date:'2024-01-30', resortStatus:'No', deadline:'', resortComment:'Working on solution to build new diesel storage exterior', auditVerified:'', auditComment:'Diesel tank work in progress per Mr. Bilal Tariq', priority:'High'},
-  {sn:156, ref:'Audit Report May-23',  dept:'Top Station',                task:'Tree huts not adequately repaired — Forest department blocking repairs as no permission for installation. Further permissions being sought', date:'2023-05-02', resortStatus:'No', deadline:'N/a', resortComment:'Tree huts not able to get repaired since Forest is blocking. Permission being sought', auditVerified:'', auditComment:'Noted', priority:'Low'},
-  {sn:169, ref:'Audit Report May-23',  dept:'Top Station Restaurant',     task:'No energy drinks at top restaurant', date:'2023-05-02', resortStatus:'No', deadline:'', resortComment:'', auditVerified:'No', auditComment:'', priority:'Low'},
-  {sn:178, ref:'Audit Report May-23',  dept:'Dispensary',                 task:'Medical store not registered with the Health Regulatory Authority', date:'2023-05-02', resortStatus:'No', deadline:'', resortComment:'In discussion with CEO — requires registration fees, running costs, hiring of new doctors', auditVerified:'', auditComment:'Noted', priority:'High'},
-  {sn:188, ref:'Audit Report May-23',  dept:'Generator Room',             task:'Diesel drums stored in generator room', date:'2023-05-02', resortStatus:'No', deadline:'', resortComment:'Working on new exterior diesel storage solution', auditVerified:'', auditComment:'Work in progress per Mr. Bilal Tariq', priority:'High'},
-  {sn:213, ref:'Audit Report May-23',  dept:'Ski Shop',                   task:'Rainwater dripping behind ski shop storeroom — likely ground seepage. Large civil task required', date:'2023-05-02', resortStatus:'No', deadline:'', resortComment:'Area no longer used as storage, not urgent at this stage', auditVerified:'', auditComment:'No longer a storage area, no need to repair', priority:'Low'},
-];
 
 function obsStatusCode(r) {
   const rs = String(r.resortStatus||'').toLowerCase().trim();
@@ -2454,12 +2235,8 @@ function priorityBadge(p) {
 async function loadObservations() {
   document.getElementById('obsContent').innerHTML = '<div class="loading"><div class="spinner"></div>Loading observations...</div>';
   const res = await gasCall({ action:'getObservations' });
-  if (res.status === 'success' && res.data && res.data.length > 0) {
-    allObs = res.data;
-  } else {
-    // GAS not connected, sheet empty, or error — use seed data
-    allObs = SEED_OBS.map(r => ({ ...r, status: obsStatusCode(r) }));
-  }
+  if (res.status !== 'success') { document.getElementById('obsContent').innerHTML = NO_DATA; return; }
+  allObs = res.data || [];
   buildObsFilters();
   filterObs();
   updateObsKPIs();
@@ -2504,7 +2281,7 @@ function buildObsFilters() {
 
   // Raised By dropdown
   const rbSel = document.getElementById('no_raisedBy');
-  rbSel.innerHTML = '<option value="">-- Audit Staff --</option>' + submitters.map(s=>`<option value="${s}">${s}</option>`).join('');
+  rbSel.innerHTML = `<option>${me.name}</option>`;
 }
 
 function setDeptChip(el, dept) {
@@ -2845,19 +2622,14 @@ function openUpdateModal(idx) {
 }
 
 async function saveObsUpdate() {
-  const r = filteredObs[updateIdx];
-  r.resortStatus   = document.getElementById('upd_resortStatus').value;
-  r.deadline       = document.getElementById('upd_deadline').value;
-  r.resortComment  = document.getElementById('upd_resortComment').value;
-  r.auditVerified  = document.getElementById('upd_auditVerified').value;
-  r.auditComment   = document.getElementById('upd_auditComment').value;
-  r.status         = obsStatusCode(r);
-
-  // Sync back to allObs
+  const old = filteredObs[updateIdx], v = id => document.getElementById(id).value;
+  const r = { ...old, resortStatus:v('upd_resortStatus'), deadline:v('upd_deadline'), resortComment:v('upd_resortComment'), auditVerified:v('upd_auditVerified'), auditComment:v('upd_auditComment') };
+  r.status = obsStatusCode(r);
+  const result = await sendOnce({ action:'updateObservation', observation: r });
+  if (!result || !saved(result)) return;
+  Object.assign(old, r);
   const masterIdx = allObs.findIndex(o => o.sn === r.sn);
-  if (masterIdx > -1) allObs[masterIdx] = { ...r };
-
-  const result = await gasCall({ action:'updateObservation', observation: r });
+  if (masterIdx > -1) allObs[masterIdx] = old;
   document.getElementById('obsUpdateModal').remove();
   toast(`Observation #${r.sn} updated — status: ${r.status}`);
   renderObs();
@@ -2889,7 +2661,9 @@ async function submitObservation() {
     status:'Open'
   };
 
-  const result = await gasCall({ action:'addObservation', observation: newObs });
+  const result = await sendOnce({ action:'addObservation', observation: newObs });
+  if (!result || !saved(result)) return;
+  newObs.sn = result.sn;
   allObs.unshift(newObs);
   buildObsFilters();
   filterObs();
